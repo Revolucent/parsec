@@ -59,6 +59,17 @@ impl<I, O> Output<I, O> {
 
 pub type ParseResult<I, O> = Result<Output<I, O>, error::Error<I>>;
 
+pub fn just<I, O>(f: impl Fn() -> O + Clone) -> impl Parser<I, O> {
+    move |input: I| ok(input, f())
+}
+
+#[macro_export]
+macro_rules! just {
+    ($value:expr) => {
+        just(|| $value)
+    };
+}
+
 pub fn ok<I, O>(input: I, output: O) -> ParseResult<I, O> {
     Ok(Output::new(input, output))
 }
@@ -109,6 +120,18 @@ where
     }
 }
 
+pub trait Terminal {
+    fn at_end(&self) -> bool;
+}
+
+pub fn end<I: Terminal>(input: I) -> ParseResult<I, ()> {
+    if input.at_end() {
+        ok(input, ())
+    } else {
+        err!(NoMatch, input, 0)
+    }
+}
+
 pub trait ExtParser<I, O>: Parser<I, O> {
     fn filter_map<N>(self, f: impl Fn(O) -> Option<N> + Clone) -> impl Parser<I, N>
     where
@@ -129,6 +152,36 @@ pub trait ExtParser<I, O>: Parser<I, O> {
 
     fn to_vec(self) -> impl Parser<I, Vec<O>> {
         self.map(move |o| vec![o])
+    }
+
+    fn many(self) -> impl Parser<I, Vec<O>>
+    where
+        I: Clone + PartialEq,
+    {
+        move |mut input: I| {
+            let mut outputs = Vec::new();
+            loop {
+                match self.parse(input.clone()) {
+                    Ok(o) => {
+                        outputs.push(o.output);
+                        if input == o.input {
+                            break;
+                        }
+                        input = o.input;
+                    }
+                    Err(e) if e.committed => return Err(e),
+                    _ => break,
+                }
+            }
+            ok(input, outputs)
+        }
+    }
+
+    fn many1(self) -> impl Parser<I, Vec<O>>
+    where
+        I: Clone + PartialEq,
+    {
+        cons(self.clone(), self.many())
     }
 
     fn commit(self) -> impl Parser<I, O> {
@@ -154,6 +207,27 @@ pub trait ExtParser<I, O>: Parser<I, O> {
             let preceding_output = precedent.parse(input)?;
             self.parse(preceding_output.input)
         }
+    }
+
+    fn surrounded_by<S>(self, surrounder: impl Parser<I, S>) -> impl Parser<I, O> {
+        self.preceded_by(surrounder.clone()).followed_by(surrounder)
+    }
+
+    fn delimited_by<P, F>(
+        self,
+        precedent: impl Parser<I, P>,
+        follower: impl Parser<I, F>,
+        committed: bool,
+    ) -> impl Parser<I, O> {
+        let parser = self.followed_by(follower);
+        cond(committed, parser.clone().commit(), parser).preceded_by(precedent)
+    }
+
+    fn end(self) -> impl Parser<I, O>
+    where
+        I: Terminal,
+    {
+        self.followed_by(end)
     }
 }
 
@@ -185,4 +259,24 @@ pub fn cond<I, O>(
             rhs.parse(input)
         }
     }
+}
+
+pub fn join<I, O>(
+    lhs: impl Parser<I, Vec<O>>,
+    rhs: impl Parser<I, Vec<O>>,
+) -> impl Parser<I, Vec<O>> {
+    move |input: I| {
+        let mut lhs_output = lhs.parse(input)?;
+        let mut rhs_output = rhs.parse(lhs_output.input)?;
+        lhs_output.output.append(&mut rhs_output.output);
+        ok(rhs_output.input, lhs_output.output)
+    }
+}
+
+pub fn cons<I, O>(lhs: impl Parser<I, O>, rhs: impl Parser<I, Vec<O>>) -> impl Parser<I, Vec<O>> {
+    join(lhs.to_vec(), rhs)
+}
+
+pub fn parse<I, O>(input: I, parser: impl Parser<I, O>) -> Result<O, error::Error<I>> {
+    Ok(parser.parse(input)?.output)
 }
