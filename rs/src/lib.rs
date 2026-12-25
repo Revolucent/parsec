@@ -1,3 +1,4 @@
+pub mod slice;
 pub mod string;
 
 pub mod error {
@@ -243,6 +244,31 @@ pub trait ExtParser<I, O>: Parser<I, O> {
     {
         self.followed_by(end)
     }
+
+    fn void(self) -> impl Parser<I, ()> {
+        self.map(|_| ())
+    }
+
+    fn peek(self) -> impl Parser<I, O>
+    where
+        I: Clone,
+    {
+        move |input: I| {
+            let output = self.parse(input.clone())?;
+            ok(input, output.output)
+        }
+    }
+
+    fn not(self) -> impl Parser<I, ()>
+    where
+        I: Clone,
+    {
+        move |input: I| match self.parse(input.clone()) {
+            Ok(_) => err!(NoMatch, input, 0),
+            Err(e) if e.committed => Err(e),
+            _ => ok(input, ()),
+        }
+    }
 }
 
 impl<I, O, P> ExtParser<I, O> for P where P: Parser<I, O> {}
@@ -297,6 +323,14 @@ macro_rules! join {
 
 pub fn cons<I, O>(lhs: impl Parser<I, O>, rhs: impl Parser<I, Vec<O>>) -> impl Parser<I, Vec<O>> {
     join(lhs.to_vec(), rhs)
+}
+
+#[macro_export]
+macro_rules! void {
+    ($parser:expr) => { $parser.void() };
+    ($parser:expr, $($rest:expr),+) => {
+        $crate::or($parser.void(), $crate::void!($($rest),+))
+    }
 }
 
 pub fn parse<I, O>(input: I, parser: impl Parser<I, O>) -> Result<O, error::Error<I>> {

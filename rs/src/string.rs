@@ -103,6 +103,10 @@ pub trait StrParser<'a, O>: Parser<&'a str, O> {
         self.delimited_by('{', '}', committed)
     }
 
+    fn bracketed(self, committed: bool) -> impl Parser<&'a str, O> {
+        self.delimited_by('[', ']', committed)
+    }
+
     fn whitespaced(self, required: bool) -> impl Parser<&'a str, O> {
         self.surrounded_by(cond(required, whitespace.many1(), whitespace.many()))
     }
@@ -110,9 +114,17 @@ pub trait StrParser<'a, O>: Parser<&'a str, O> {
 
 impl<'a, O, P> StrParser<'a, O> for P where P: Parser<&'a str, O> {}
 
-pub fn whitespace<'a>(input: &'a str) -> ParseResult<&'a str, char> {
-    test_char(input, |ch| ch.is_whitespace())
+#[macro_export]
+macro_rules! def_char {
+    ($name:ident, $method:ident) => {
+        pub fn $name<'a>(input: &'a str) -> $crate::ParseResult<&'a str, char> {
+            $crate::string::test_char(input, |ch| ch.$method())
+        }
+    };
 }
+
+def_char!(whitespace, is_whitespace);
+def_char!(ascii_digit, is_ascii_digit);
 
 #[cfg(test)]
 mod tests {
