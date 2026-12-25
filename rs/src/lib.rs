@@ -177,11 +177,25 @@ pub trait ExtParser<I, O>: Parser<I, O> {
         }
     }
 
+    fn many_sep_by<S>(self, sep: impl Parser<I, S>) -> impl Parser<I, Vec<O>>
+    where
+        I: Clone + PartialEq,
+    {
+        or(self.many1_sep_by(sep), just(Vec::new))
+    }
+
     fn many1(self) -> impl Parser<I, Vec<O>>
     where
         I: Clone + PartialEq,
     {
         cons(self.clone(), self.many())
+    }
+
+    fn many1_sep_by<S>(self, sep: impl Parser<I, S>) -> impl Parser<I, Vec<O>>
+    where
+        I: Clone + PartialEq,
+    {
+        cons(self.clone(), self.preceded_by(sep).many())
     }
 
     fn commit(self) -> impl Parser<I, O> {
@@ -271,6 +285,14 @@ pub fn join<I, O>(
         lhs_output.output.append(&mut rhs_output.output);
         ok(rhs_output.input, lhs_output.output)
     }
+}
+
+#[macro_export]
+macro_rules! join {
+    ($parser:expr) => { $parser };
+    ($parser:expr, $($rest:expr),+) => {
+        $crate::join($parser, $crate::join!($($rest),+))
+    };
 }
 
 pub fn cons<I, O>(lhs: impl Parser<I, O>, rhs: impl Parser<I, Vec<O>>) -> impl Parser<I, Vec<O>> {
