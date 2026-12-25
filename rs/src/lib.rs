@@ -1,3 +1,4 @@
+pub mod json;
 pub mod slice;
 pub mod string;
 
@@ -330,6 +331,17 @@ macro_rules! void {
     ($parser:expr) => { $parser.void() };
     ($parser:expr, $($rest:expr),+) => {
         $crate::or($parser.void(), $crate::void!($($rest),+))
+    }
+}
+
+pub fn tuple<I, O1, O2>(
+    parser1: impl Parser<I, O1>,
+    parser2: impl Parser<I, O2>,
+) -> impl Parser<I, (O1, O2)> {
+    move |input: I| {
+        let output1 = parser1.parse(input)?;
+        let output2 = parser2.parse(output1.input)?;
+        ok(output2.input, (output1.output, output2.output))
     }
 }
 
