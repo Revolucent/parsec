@@ -60,6 +60,12 @@ pub fn string<'a, S: AsRef<str> + Clone>(
 ) -> impl Parser<&'a str, &'a str> {
     move |input: &'a str| {
         let s = s.as_ref();
+        if s.len() == 0 {
+            return ok(input, "");
+        }
+        if input.len() == 0 {
+            return err!(EOF, input, 0);
+        }
         let input_chars = input.chars();
         let s_chars = s.chars();
         let mut distance: usize = 0;
@@ -77,7 +83,7 @@ pub fn string<'a, S: AsRef<str> + Clone>(
         if input.len() < s.len() {
             err!(EOF, remainder, 0)
         } else {
-            ok(remainder, "bob")
+            ok(remainder, &input[..distance])
         }
     }
 }
@@ -130,17 +136,180 @@ def_char!(ascii_digit, is_ascii_digit);
 mod tests {
     use super::*;
 
+    // Characters
+
     #[test]
-    fn test_string() {
-        let parser = string("bob", false);
-        let ret = parser.parse("bob");
-        assert_eq!(ret, ok("", "bob"))
+    fn char_literal_matches() {
+        assert_eq!('a'.parse("abc"), ok("bc", 'a'));
     }
 
     #[test]
-    fn test_string_nomatch() {
-        let parser = string("bob", false).whitespaced(false).end();
-        let ret = parser.parse("  ack  ");
-        assert_eq!(ret.expect_err("Expected an error").error_string(), "a");
+    fn char_literal_mismatch() {
+        assert_eq!('a'.parse("xyz"), err!(NoMatch, "xyz", 1));
+    }
+
+    #[test]
+    fn char_literal_at_eof() {
+        assert_eq!('a'.parse(""), err!(EOF, "", 0));
+    }
+
+    #[test]
+    fn satisfy_applies_the_predicate() {
+        let parser = satisfy(|ch| ch.is_ascii_uppercase());
+        assert_eq!(parser.parse("Ab"), ok("b", 'A'));
+        assert_eq!(parser.parse("ab"), err!(NoMatch, "ab", 1));
+    }
+
+    #[test]
+    fn one_of_matches_any_listed_char() {
+        let parser = one_of("+-");
+        assert_eq!(parser.parse("+1"), ok("1", '+'));
+        assert_eq!(parser.parse("-1"), ok("1", '-'));
+        assert_eq!(parser.parse("*1"), err!(NoMatch, "*1", 1));
+    }
+
+    #[test]
+    fn char_case_sensitive() {
+        let parser = char('a', false);
+        assert_eq!(parser.parse("a"), ok("", 'a'));
+        assert_eq!(parser.parse("A"), err!(NoMatch, "A", 1));
+    }
+
+    #[test]
+    fn char_case_insensitive_returns_the_input_char() {
+        assert_eq!(char('a', true).parse("A"), ok("", 'A'));
+        assert_eq!(char('A', true).parse("a"), ok("", 'a'));
+        assert_eq!(char_ci('a').parse("A"), ok("", 'A'));
+        assert_eq!(char_ci('a').parse("b"), err!(NoMatch, "b", 1));
+    }
+
+    #[test]
+    fn whitespace_and_digit() {
+        assert_eq!(whitespace.parse("\t1"), ok("1", '\t'));
+        assert_eq!(whitespace.parse("1"), err!(NoMatch, "1", 1));
+        assert_eq!(ascii_digit.parse("1a"), ok("a", '1'));
+        assert_eq!(ascii_digit.parse("a"), err!(NoMatch, "a", 1));
+    }
+
+    // string
+
+    #[test]
+    fn string_returns_the_matched_text() {
+        assert_eq!(string("null", false).parse("null"), ok("", "null"));
+    }
+
+    #[test]
+    fn string_leaves_the_remainder() {
+        assert_eq!(string("foo", false).parse("foobar"), ok("bar", "foo"));
+    }
+
+    #[test]
+    fn string_case_insensitive_returns_the_input_text() {
+        assert_eq!(string("null", true).parse("NuLl!"), ok("!", "NuLl"));
+    }
+
+    #[test]
+    fn string_case_sensitive_rejects_other_case() {
+        assert_eq!(string("null", false).parse("nUll"), err!(NoMatch, "Ull", 1));
+    }
+
+    #[test]
+    fn string_mismatch_points_at_the_offending_char() {
+        assert_eq!(string("foo", false).parse("xoo"), err!(NoMatch, "xoo", 1));
+        assert_eq!(string("foo", false).parse("fox"), err!(NoMatch, "x", 1));
+    }
+
+    #[test]
+    fn string_mismatch_wins_over_eof() {
+        assert_eq!(string("foo", false).parse("fx"), err!(NoMatch, "x", 1));
+    }
+
+    #[test]
+    fn string_truncated_input_is_eof() {
+        assert_eq!(string("foo", false).parse("fo"), err!(EOF, "", 0));
+    }
+
+    #[test]
+    fn string_empty_input_is_eof() {
+        assert_eq!(string("foo", false).parse(""), err!(EOF, "", 0));
+    }
+
+    #[test]
+    fn string_empty_model_matches_without_consuming() {
+        assert_eq!(string("", false).parse("foo"), ok("foo", ""));
+    }
+
+    #[test]
+    fn error_string_is_the_offending_text() {
+        let error = string("foo", false).parse("fox").unwrap_err();
+        assert_eq!(error.error_string(), "x");
+    }
+
+    // Conversions
+
+    #[test]
+    fn str_output_to_string() {
+        fn first_two(input: &str) -> ParseResult<&str, &str> {
+            ok(&input[2..], &input[..2])
+        }
+        assert_eq!(first_two.to_string().parse("abc"), ok("c", "ab".into()));
+    }
+
+    #[test]
+    fn char_vec_output_to_string() {
+        let parser = ascii_digit.many1().to_string();
+        assert_eq!(parser.parse("123a"), ok("a", "123".into()));
+    }
+
+    // Delimiters and whitespace
+
+    #[test]
+    fn braced_and_bracketed() {
+        assert_eq!('a'.braced(false).parse("{a}!"), ok("!", 'a'));
+        assert_eq!('a'.bracketed(false).parse("[a]!"), ok("!", 'a'));
+        assert_eq!('a'.braced(false).parse("[a]"), err!(NoMatch, "[a]", 1));
+        assert_eq!('a'.bracketed(false).parse("{a}"), err!(NoMatch, "{a}", 1));
+    }
+
+    #[test]
+    fn whitespaced_optional() {
+        let parser = 'a'.whitespaced(false);
+        assert_eq!(parser.parse(" \t\na  b"), ok("b", 'a'));
+        assert_eq!(parser.parse("ab"), ok("b", 'a'));
+    }
+
+    #[test]
+    fn whitespaced_required() {
+        let parser = 'a'.whitespaced(true);
+        assert_eq!(parser.parse(" a b"), ok("b", 'a'));
+        assert_eq!(parser.parse("a "), err!(NoMatch, "a ", 1));
+        assert_eq!(parser.parse(" ab"), err!(NoMatch, "b", 1));
+    }
+
+    // Unicode is currently a non-goal. Skip these with
+    // `cargo test -- --skip unicode`.
+    mod unicode {
+        use super::*;
+
+        #[test]
+        fn char_consumes_a_whole_multibyte_char() {
+            assert_eq!('é'.parse("éa"), ok("a", 'é'));
+        }
+
+        #[test]
+        fn string_matches_multibyte_text() {
+            assert_eq!(string("né", false).parse("né!"), ok("!", "né"));
+        }
+
+        #[test]
+        fn string_mismatch_after_a_multibyte_char() {
+            assert_eq!(string("éa", false).parse("éb"), err!(NoMatch, "b", 1));
+        }
+
+        #[test]
+        fn error_string_with_a_multibyte_char() {
+            let error = 'a'.parse("é").unwrap_err();
+            assert_eq!(error.error_string(), "é");
+        }
     }
 }

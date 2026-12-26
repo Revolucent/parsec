@@ -97,6 +97,38 @@ pub fn json<'a>(input: &'a str) -> ParseResult<&'a str, JSON> {
     or!(jbool, jnull, jstring, jnumber, jarray, jobject).parse(input)
 }
 
+pub fn js<S: ToString>(s: S) -> JSON {
+    JSON::String(s.to_string())
+}
+
+#[macro_export]
+macro_rules! jo {
+    ($($ident:expr => $json:expr),* $(,)?) => {
+        $crate::json::JSON::Object(vec![$(($ident.to_string(), $json)),*].into_iter().collect())
+    }
+}
+
+#[macro_export]
+macro_rules! ja {
+    ($($json:expr),*) => {
+        $crate::json::JSON::Array(vec![$($json),*])
+    }
+}
+
+#[macro_export]
+macro_rules! jtrue {
+    () => {
+        JSON::Bool(true)
+    };
+}
+
+#[macro_export]
+macro_rules! jfalse {
+    () => {
+        JSON::Bool(false)
+    };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -112,16 +144,17 @@ mod tests {
     fn test_j() {
         use JSON::*;
 
-        let j = "  [true , \"bob\", false, [ true, null  , true, false  ] ]  ";
+        let j =
+            "  [true , \"bob\", false, [ true, null  , true, false, { \"foo\": \"bar\" }  ] ]  ";
         let output = parse(j, json.whitespaced(false).end());
         assert_eq!(
             output,
-            Ok(Array(vec![
-                Bool(true),
-                String("bob".to_string()),
-                Bool(false),
-                Array(vec![Bool(true), Null, Bool(true), Bool(false)])
-            ]))
+            Ok(ja![
+                jtrue!(),
+                js("bob"),
+                jfalse!(),
+                ja![jtrue!(), Null, jtrue!(), jfalse!(), jo!("foo" => js("bar"))]
+            ])
         );
     }
 }
